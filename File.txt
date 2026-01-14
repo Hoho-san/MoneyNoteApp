@@ -1,0 +1,1330 @@
+// index.ts
+export interface Account {
+  id?: number;
+  type: 'MAYA' | 'MARIBANK' | 'BPI' | 'BDO' | 'GCASH' | 'ETRADE' | 'PHYSICAL' | 'UNIONBANK';
+  name: string;
+  amount: number;
+  interest?: number;
+  months?: number;
+  fromDate?: string;
+  toDate?: string;
+}
+
+export interface AccountTypeInfo {
+  name: string;
+  icon: any;
+  color: string;
+}
+
+// db.ts
+
+import * as SQLite from 'expo-sqlite';
+import { Account } from '../types';
+
+const db = SQLite.openDatabaseSync('moneyaccounts.db');
+
+export const initDatabase = async () => {
+  try {
+    db.execSync(`
+      CREATE TABLE IF NOT EXISTS accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        name TEXT NOT NULL,
+        amount REAL NOT NULL,
+        interest REAL,
+        months INTEGER,
+        fromDate TEXT,
+        toDate TEXT
+      );
+    `);
+    
+    db.execSync(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    `);
+    
+    console.log('Database initialized successfully');
+  } catch (error) {
+    console.error('Database initialization error:', error);
+  }
+};
+
+export const getGreeting = async (): Promise<string> => {
+  try {
+    const result = db.getFirstSync<{ value: string }>(
+      'SELECT value FROM settings WHERE key = ?',
+      ['greeting']
+    );
+    return result?.value || 'Hi Good day,';
+  } catch (error) {
+    console.error('Error getting greeting:', error);
+    return 'Hi Good day,';
+  }
+};
+
+export const saveGreeting = async (greeting: string): Promise<void> => {
+  try {
+    db.runSync(
+      'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
+      ['greeting', greeting]
+    );
+  } catch (error) {
+    console.error('Error saving greeting:', error);
+    throw error;
+  }
+};
+
+export const addAccount = async (account: Account): Promise<number> => {
+  try {
+    const result = db.runSync(
+      `INSERT INTO accounts (type, name, amount, interest, months, fromDate, toDate) 
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        account.type,
+        account.name,
+        account.amount,
+        account.interest || null,
+        account.months || null,
+        account.fromDate || null,
+        account.toDate || null,
+      ]
+    );
+    return result.lastInsertRowId;
+  } catch (error) {
+    console.error('Error adding account:', error);
+    throw error;
+  }
+};
+
+export const getAllAccounts = async (): Promise<Account[]> => {
+  try {
+    const result = db.getAllSync<Account>('SELECT * FROM accounts ORDER BY id DESC');
+    return result;
+  } catch (error) {
+    console.error('Error getting accounts:', error);
+    return [];
+  }
+};
+
+export const updateAccount = async (id: number, account: Account): Promise<void> => {
+  try {
+    db.runSync(
+      `UPDATE accounts SET type = ?, name = ?, amount = ?, interest = ?, months = ?, fromDate = ?, toDate = ? 
+       WHERE id = ?`,
+      [
+        account.type,
+        account.name,
+        account.amount,
+        account.interest || null,
+        account.months || null,
+        account.fromDate || null,
+        account.toDate || null,
+        id,
+      ]
+    );
+  } catch (error) {
+    console.error('Error updating account:', error);
+    throw error;
+  }
+};
+
+export const deleteAccount = async (id: number): Promise<void> => {
+  try {
+    db.runSync('DELETE FROM accounts WHERE id = ?', [id]);
+  } catch (error) {
+    console.error('Error deleting account:', error);
+    throw error;
+  }
+};
+
+export const getTotalNetWorth = async (): Promise<number> => {
+  try {
+    const result = db.getFirstSync<{ total: number }>(
+      'SELECT SUM(amount) as total FROM accounts'
+    );
+    return result?.total || 0;
+  } catch (error) {
+    console.error('Error calculating net worth:', error);
+    return 0;
+  }
+};
+
+
+// Note Item.tsx
+
+import React from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, Image } from 'react-native';
+import { Account, AccountTypeInfo } from '../types';
+
+// Temporary: Using require for images - replace with your actual image paths
+const getAccountIcon = (type: string) => {
+  try {
+    switch(type) {
+      case 'MAYA': return require('../../assets/account/maya.png');
+      case 'MARIBANK': return require('../../assets/account/maribank.png');
+      case 'BPI': return require('../../assets/account/bpi.png');
+      case 'BDO': return require('../../assets/account/bdo.png');
+      case 'GCASH': return require('../../assets/account/gcash.png');
+      case 'ETRADE': return require('../../assets/account/etrade.png');
+      case 'PHYSICAL': return require('../../assets/account/physical.png');
+      case 'UNIONBANK': return require('../../assets/account/unionbank.png');
+      default: return null;
+    }
+  } catch (error) {
+    console.warn(`Image not found for ${type}`);
+    return null;
+  }
+};
+
+const ACCOUNT_TYPES: Record<string, AccountTypeInfo> = {
+  MAYA: { name: 'MAYA', icon: getAccountIcon('MAYA'), color: '#10B981' },
+  MARIBANK: { name: 'MARIBANK', icon: getAccountIcon('MARIBANK'), color: '#F97316' },
+  BPI: { name: 'BPI', icon: getAccountIcon('BPI'), color: '#DC2626' },
+  BDO: { name: 'BDO', icon: getAccountIcon('BDO'), color: '#2563EB' },
+  GCASH: { name: 'GCASH', icon: getAccountIcon('GCASH'), color: '#06B6D4' },
+  ETRADE: { name: 'E-TRADE', icon: getAccountIcon('ETRADE'), color: '#7C3AED' },
+  PHYSICAL: { name: 'PHYSICAL', icon: getAccountIcon('PHYSICAL'), color: '#059669' },
+  UNIONBANK: { name: 'UNIONBANK', icon: getAccountIcon('UNIONBANK'), color: '#DC2626' },
+};
+
+interface NoteItemProps {
+  account: Account;
+  onPress: () => void;
+  showAmount: boolean;
+}
+
+export const NoteItem: React.FC<NoteItemProps> = ({ account, onPress, showAmount }) => {
+  const accountInfo = ACCOUNT_TYPES[account.type];
+
+  // Fallback in case account type is not found
+  if (!accountInfo) {
+    console.warn(`Account type "${account.type}" not found in ACCOUNT_TYPES`);
+    return (
+      <TouchableOpacity style={styles.container} onPress={onPress} activeOpacity={0.7}>
+        <View style={styles.card}>
+          <Text style={styles.errorText}>Invalid account type: {account.type}</Text>
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
+  const formatCurrency = (value: number) => {
+    return `₱ ${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+
+  return (
+    <TouchableOpacity style={styles.container} onPress={onPress} activeOpacity={0.7}>
+      <View style={styles.card}>
+        <View style={styles.header}>
+          <View style={[styles.iconContainer, { backgroundColor: accountInfo.color }]}>
+            {accountInfo.icon ? (
+              <Image source={accountInfo.icon} style={styles.icon} resizeMode="contain" />
+            ) : (
+              <Text style={styles.iconPlaceholder}>{account.type.substring(0, 2)}</Text>
+            )}
+          </View>
+          <View style={styles.interestContainer}>
+            {account.interest !== undefined && account.interest !== null && (
+              <Text style={styles.interestText}>{account.interest}%</Text>
+            )}
+          </View>
+        </View>
+
+        <Text style={styles.amount}>
+          {showAmount ? formatCurrency(account.amount) : '₱ •••••'}
+        </Text>
+
+        <View style={styles.footer}>
+          <Text style={styles.accountType}>{account.type}</Text>
+          <Text style={styles.accountCategory}>
+           
+          </Text>
+        </View>
+
+      
+          <Text style={styles.accountName}>{account.name}</Text>
+        
+      </View>
+    </TouchableOpacity>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    padding: 4,
+  },
+  card: {
+    backgroundColor: 'white',
+    borderRadius: 12,
+    padding: 16,
+    shadowColor: '#595959',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+    height: 160,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 12,
+  },
+  iconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden', // important
+    
+},
+  icon: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#E5E7EB',
+  },
+  iconPlaceholder: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: 'white',
+  },
+  interestContainer: {
+    alignItems: 'flex-end',
+  },
+  interestText: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#374151',
+  },
+  amount: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#111827',
+    marginBottom: 8,
+  },
+  footer: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  accountType: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#374151',
+  },
+  accountCategory: {
+    fontSize: 12,
+    color: '#6B7280',
+    textTransform: 'capitalize',
+  },
+  accountName: {
+    fontSize: 14,
+    color: '#4B5563',
+    fontWeight: '500',
+    marginTop: 8,
+  },
+  errorText: {
+    fontSize: 14,
+    color: '#DC2626',
+    textAlign: 'center',
+  },
+});
+
+
+// HomeScreen.tsx
+
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  Alert,
+  FlatList,
+  TextInput,
+  Modal,
+  BackHandler,
+} from 'react-native';
+import { NoteItem } from '../components/NoteItem';
+import { Account } from '../types';
+import {
+  initDatabase,
+  getAllAccounts,
+  getTotalNetWorth,
+  getGreeting,
+  saveGreeting as saveGreetingToDB,
+} from '../database/db';
+
+import EyeIcon from '../../assets/icon/eye-solid-full.svg';
+import EyeSlashIcon from '../../assets/icon/eye-slash-solid-full.svg';
+
+
+interface HomeScreenProps {
+  onAddPress: () => void;
+  onEditPress: (account: Account) => void;
+}
+
+export const HomeScreen: React.FC<HomeScreenProps> = ({ onAddPress, onEditPress }) => {
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [totalNetWorth, setTotalNetWorth] = useState(0);
+  const [showAmount, setShowAmount] = useState(true);
+  const [greeting, setGreeting] = useState('Hi Good day,');
+  const [showEditGreeting, setShowEditGreeting] = useState(false);
+  const [tempGreeting, setTempGreeting] = useState('');
+
+  useEffect(() => {
+    setupDatabase();
+    loadGreeting();
+
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
+      Alert.alert('Exit App', 'Do you want to exit?', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Exit', onPress: () => BackHandler.exitApp() },
+      ]);
+      return true;
+    });
+
+    return () => backHandler.remove();
+  }, []);
+
+  const setupDatabase = async () => {
+    try {
+      await initDatabase();
+      await loadAccounts();
+      await loadTotalNetWorth();
+    } catch (error) {
+      console.error('Setup error:', error);
+      Alert.alert('Error', 'Failed to initialize database');
+    }
+  };
+
+  const loadGreeting = async () => {
+    try {
+      const savedGreeting = await getGreeting();
+      setGreeting(savedGreeting);
+    } catch (error) {
+      console.log('Error loading greeting:', error);
+    }
+  };
+
+  const saveGreeting = async (newGreeting: string) => {
+    try {
+      await saveGreetingToDB(newGreeting);
+      setGreeting(newGreeting);
+    } catch (error) {
+      console.error('Error saving greeting:', error);
+      Alert.alert('Error', 'Failed to save greeting');
+    }
+  };
+
+  const handleEditGreeting = () => {
+    setTempGreeting(greeting);
+    setShowEditGreeting(true);
+  };
+
+  const handleSaveGreeting = () => {
+    if (tempGreeting.trim()) {
+      saveGreeting(tempGreeting.trim());
+    }
+    setShowEditGreeting(false);
+  };
+
+ const loadAccounts = async () => {
+  try {
+    const allAccounts = await getAllAccounts();
+
+    const sortedAccounts = [...allAccounts].sort(
+      (a, b) => b.amount - a.amount
+    );
+
+    setAccounts(sortedAccounts);
+  } catch (error) {
+    console.error('Load accounts error:', error);
+  }
+};
+
+  const loadTotalNetWorth = async () => {
+    try {
+      const total = await getTotalNetWorth();
+      setTotalNetWorth(total);
+    } catch (error) {
+      console.error('Load total error:', error);
+    }
+  };
+
+  const formatCurrency = (value: number) => {
+    return `₱ ${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+
+  const handleExit = () => {
+    Alert.alert('Exit App', 'Do you want to exit?', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Exit', onPress: () => BackHandler.exitApp() },
+    ]);
+  };
+
+  const renderItem = ({ item }: { item: Account | string }) => {
+    if (item === 'add-button') {
+      return (
+        <View style={styles.gridItem}>
+          <TouchableOpacity
+            style={styles.addButton}
+            onPress={onAddPress}
+            activeOpacity={0.7}
+          >
+            <View style={styles.addIconContainer}>
+              <Text style={styles.addIcon}>+</Text>
+            </View>
+            <Text style={styles.addText}>Add Account</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.gridItem}>
+        <NoteItem
+          account={item as Account}
+          onPress={() => onEditPress(item as Account)}
+          showAmount={showAmount}
+        />
+      </View>
+    );
+  };
+
+  const data = [...accounts, 'add-button'];
+
+  return (
+    <View style={styles.container}>
+      {/* Fixed Header */}
+      <View style={styles.header}>
+        <View style={styles.headerTop}>
+          <TouchableOpacity onPress={handleEditGreeting}>
+            <Text style={styles.greeting}>{greeting}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={handleExit}>
+            <Text style={styles.closeButton}>✕</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.netWorthCard}>
+          <View style={styles.netWorthContent}>
+            <View>
+              <Text style={styles.netWorthLabel}>Total Net Worth</Text>
+              <Text style={styles.netWorthAmount}>
+                {showAmount ? formatCurrency(totalNetWorth) : '₱ •••••••'}
+              </Text>
+            </View>
+            <TouchableOpacity
+                style={styles.eyeButton}
+                onPress={() => setShowAmount(prev => !prev)}
+                activeOpacity={0.7}
+                >
+                {showAmount ? (
+                    <EyeIcon width={22} height={22} />
+                ) : (
+                    <EyeSlashIcon width={22} height={22} />
+                )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+
+      {/* Scrollable Accounts Grid */}
+      <FlatList
+        data={data}
+        renderItem={renderItem}
+        keyExtractor={(item, index) => 
+          typeof item === 'string' ? item : item.id?.toString() || index.toString()
+        }
+        numColumns={2}
+        contentContainerStyle={styles.gridContainer}
+        showsVerticalScrollIndicator={false}
+      />
+
+      {/* Edit Greeting Modal */}
+      <Modal visible={showEditGreeting} animationType="fade" transparent={true}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.greetingModalContainer}>
+            <Text style={styles.greetingModalTitle}>Edit Greeting</Text>
+            <TextInput
+              style={styles.greetingInput}
+              value={tempGreeting}
+              onChangeText={setTempGreeting}
+              placeholder="Enter greeting"
+              placeholderTextColor="#9CA3AF"
+              autoFocus
+            />
+            <View style={styles.greetingButtonContainer}>
+              <TouchableOpacity
+                style={styles.greetingCancelButton}
+                onPress={() => setShowEditGreeting(false)}
+              >
+                <Text style={styles.greetingCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.greetingSaveButton}
+                onPress={handleSaveGreeting}
+              >
+                <Text style={styles.greetingSaveText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F3F4F6',
+  },
+  header: {
+    backgroundColor: 'white',
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+    padding: 24,
+    paddingTop: 60,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  headerTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  greeting: {
+    fontSize: 18,
+    fontWeight: '500',
+    color: '#6B7280',
+  },
+  closeButton: {
+    fontSize: 24,
+    color: '#9CA3AF',
+  },
+  netWorthCard: {
+    backgroundColor: '#F9FAFB',
+    borderRadius: 16,
+    padding: 16,
+  },
+  netWorthContent: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  netWorthLabel: {
+    fontSize: 14,
+    color: '#6B7280',
+    marginBottom: 4,
+  },
+  netWorthAmount: {
+    fontSize: 32,
+    fontWeight: 'bold',
+    color: '#111827',
+  },
+  eyeButton: {
+    padding: 12,
+    marginRight: -20,
+    width: 60,
+  },
+  eyeIcon: {
+    fontSize: 24,
+  },
+  gridContainer: {
+    padding: 20,
+  },
+  gridItem: {
+    width: '50%',
+    marginBottom: 8,
+  },
+  addButton: {
+    backgroundColor: 'white',
+    borderRadius: 12,
+    padding: 16,
+    margin: 4,
+    height: 160,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#E5E7EB',
+    borderStyle: 'dashed',
+  },
+  addIconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#F3F4F6',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  addIcon: {
+    fontSize: 24,
+    color: '#6B7280',
+  },
+  addText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#6B7280',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  greetingModalContainer: {
+    backgroundColor: 'white',
+    borderRadius: 16,
+    padding: 24,
+    width: '100%',
+    maxWidth: 400,
+  },
+  greetingModalTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#111827',
+    marginBottom: 16,
+  },
+  greetingInput: {
+    backgroundColor: '#F3F4F6',
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 16,
+    color: '#111827',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    marginBottom: 16,
+  },
+  greetingButtonContainer: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  greetingCancelButton: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 8,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+  },
+  greetingCancelText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#6B7280',
+  },
+  greetingSaveButton: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 8,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+  },
+  greetingSaveText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: 'white',
+  },
+});
+
+// svg.d.ts
+
+declare module "*.svg" {
+  import React from "react";
+  import { SvgProps } from "react-native-svg";
+  const content: React.FC<SvgProps>;
+  export default content;
+}
+
+// metro.config.js
+
+const { getDefaultConfig } = require("expo/metro-config");
+
+module.exports = (() => {
+  const config = getDefaultConfig(__dirname);
+
+  config.transformer = {
+    ...config.transformer,
+    babelTransformerPath: require.resolve("react-native-svg-transformer"),
+  };
+
+  config.resolver = {
+    ...config.resolver,
+    assetExts: config.resolver.assetExts.filter(ext => ext !== "svg"),
+    sourceExts: [...config.resolver.sourceExts, "svg"],
+  };
+
+  return config;
+})();
+
+
+// AddNoteScreen.tsx
+
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  TextInput,
+  Modal,
+  Alert,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { Account } from '../types';
+import { addAccount, updateAccount, deleteAccount } from '../database/db';
+
+const ACCOUNT_TYPES = ['MAYA', 'MARIBANK', 'BPI', 'BDO', 'GCASH', 'ETRADE', 'PHYSICAL', 'UNIONBANK'];
+
+interface AddNoteScreenProps {
+  visible: boolean;
+  onClose: () => void;
+  onSave: () => void;
+  editingAccount?: Account | null;
+}
+
+export const AddNoteScreen: React.FC<AddNoteScreenProps> = ({
+  visible,
+  onClose,
+  onSave,
+  editingAccount,
+}) => {
+  const [selectedType, setSelectedType] = useState<string>('');
+  const [name, setName] = useState('');
+  const [amount, setAmount] = useState('');
+  const [interest, setInterest] = useState('');
+  const [months, setMonths] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [showTypeDropdown, setShowTypeDropdown] = useState(false);
+  const [showFromDatePicker, setShowFromDatePicker] = useState(false);
+  const [showToDatePicker, setShowToDatePicker] = useState(false);
+
+  useEffect(() => {
+    if (editingAccount) {
+      setSelectedType(editingAccount.type);
+      setName(editingAccount.name);
+      setAmount(formatNumberWithCommas(editingAccount.amount.toString()));
+      setInterest(editingAccount.interest?.toString() || '');
+      setMonths(editingAccount.months?.toString() || '');
+      setFromDate(editingAccount.fromDate || '');
+      setToDate(editingAccount.toDate || '');
+    } else {
+      resetForm();
+    }
+  }, [editingAccount, visible]);
+
+  const resetForm = () => {
+    setSelectedType('');
+    setName('');
+    setAmount('');
+    setInterest('');
+    setMonths('');
+    setFromDate('');
+    setToDate('');
+  };
+
+  const formatNumberWithCommas = (value: string) => {
+    const number = value.replace(/,/g, '');
+    if (number === '' || isNaN(Number(number))) return value.replace(/,/g, '');
+    
+    const parts = number.split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return parts.join('.');
+  };
+
+  const handleAmountChange = (text: string) => {
+    const formatted = formatNumberWithCommas(text);
+    setAmount(formatted);
+  };
+
+  const parseAmount = (value: string): number => {
+    return parseFloat(value.replace(/,/g, '')) || 0;
+  };
+
+  const handleSave = async () => {
+
+    const accountData: Account = {
+      type: selectedType as any,
+      name,
+      amount: parseAmount(amount),
+      interest: interest ? parseFloat(interest) : undefined,
+      months: months ? parseInt(months) : undefined,
+      fromDate: fromDate || undefined,
+      toDate: toDate || undefined,
+    };
+
+    try {
+      if (editingAccount?.id) {
+        await updateAccount(editingAccount.id, accountData);
+      } else {
+        await addAccount(accountData);
+      }
+      onSave();
+      onClose();
+      resetForm();
+    } catch (error) {
+      console.error('Save error:', error);
+      Alert.alert('Error', 'Failed to save account');
+    }
+  };
+
+  const handleDelete = () => {
+    if (!editingAccount?.id) return;
+
+    Alert.alert(
+      'Delete Account',
+      'Are you sure you want to delete this account?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteAccount(editingAccount.id!);
+              onSave();
+              onClose();
+              resetForm();
+            } catch (error) {
+              console.error('Delete error:', error);
+              Alert.alert('Error', 'Failed to delete account');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleFromDateChange = (event: any, selectedDate?: Date) => {
+    setShowFromDatePicker(false);
+    if (selectedDate) {
+      setFromDate(selectedDate.toISOString().split('T')[0]);
+    }
+  };
+
+  const handleToDateChange = (event: any, selectedDate?: Date) => {
+    setShowToDatePicker(false);
+    if (selectedDate) {
+      setToDate(selectedDate.toISOString().split('T')[0]);
+    }
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent={true}>
+      <KeyboardAvoidingView 
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.modalOverlay}
+      >
+        <View style={styles.modalContainer}>
+          <TouchableOpacity style={styles.closeButton} onPress={onClose}>
+            <Text style={styles.closeButtonText}>✕</Text>
+          </TouchableOpacity>
+
+          <View style={styles.header}>
+            <Text style={styles.iconText}>👤</Text>
+            <Text style={styles.title}>
+              {editingAccount ? 'Edit Account' : 'Add Account'}
+            </Text>
+          </View>
+
+          <ScrollView 
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            {/* Account Type */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>Choose Account:</Text>
+              <TouchableOpacity
+                style={styles.dropdown}
+                onPress={() => setShowTypeDropdown(!showTypeDropdown)}
+              >
+                <Text style={styles.dropdownText}>{selectedType}</Text>
+                <Text style={styles.dropdownArrow}>▼</Text>
+              </TouchableOpacity>
+
+              {showTypeDropdown && (
+                <View style={styles.dropdownList}>
+                  <ScrollView style={styles.dropdownScroll}>
+                    {ACCOUNT_TYPES.map((type) => (
+                      <TouchableOpacity
+                        key={type}
+                        style={styles.dropdownItem}
+                        onPress={() => {
+                          setSelectedType(type);
+                          setShowTypeDropdown(false);
+                        }}
+                      >
+                        <Text style={styles.dropdownItemText}>{type}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </View>
+              )}
+            </View>
+
+            {/* Name */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>Name:</Text>
+              <TextInput
+                style={styles.input}
+                value={name}
+                onChangeText={setName}
+                placeholder="Account name"
+                placeholderTextColor="#9CA3AF"
+              />
+            </View>
+
+            {/* Amount */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>Amount:</Text>
+              <TextInput
+                style={styles.input}
+                value={amount}
+                onChangeText={handleAmountChange}
+                placeholder="0.00"
+                placeholderTextColor="#9CA3AF"
+                keyboardType="decimal-pad"
+              />
+            </View>
+
+            {/* Interest */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>Interest: (optional)</Text>
+              <View style={styles.inputWithSuffix}>
+                <TextInput
+                  style={styles.inputWithText}
+                  value={interest}
+                  onChangeText={setInterest}
+                  placeholder="0"
+                  placeholderTextColor="#9CA3AF"
+                  keyboardType="decimal-pad"
+                />
+                <Text style={styles.suffixText}>%</Text>
+              </View>
+            </View>
+
+            {/* Months */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>Months: (optional)</Text>
+              <TextInput
+                style={styles.input}
+                value={months}
+                onChangeText={setMonths}
+                placeholder="6"
+                placeholderTextColor="#9CA3AF"
+                keyboardType="number-pad"
+              />
+            </View>
+
+            {/* From Date */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>From: (optional)</Text>
+              <TouchableOpacity 
+                style={styles.dateInput}
+                onPress={() => setShowFromDatePicker(true)}
+              >
+                <Text style={fromDate ? styles.dateText : styles.datePlaceholder}>
+                  {fromDate || 'Select date'}
+                </Text>
+                <Text style={styles.calendarIcon}>📅</Text>
+              </TouchableOpacity>
+              {showFromDatePicker && (
+                <DateTimePicker
+                  value={fromDate ? new Date(fromDate) : new Date()}
+                  mode="date"
+                  display="default"
+                  onChange={handleFromDateChange}
+                />
+              )}
+            </View>
+
+            {/* To Date */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>To: (optional)</Text>
+              <TouchableOpacity 
+                style={styles.dateInput}
+                onPress={() => setShowToDatePicker(true)}
+              >
+                <Text style={toDate ? styles.dateText : styles.datePlaceholder}>
+                  {toDate || 'Select date'}
+                </Text>
+                <Text style={styles.calendarIcon}>📅</Text>
+              </TouchableOpacity>
+              {showToDatePicker && (
+                <DateTimePicker
+                  value={toDate ? new Date(toDate) : new Date()}
+                  mode="date"
+                  display="default"
+                  onChange={handleToDateChange}
+                />
+              )}
+            </View>
+          </ScrollView>
+
+          {/* Action Buttons */}
+          <View style={styles.buttonContainer}>
+            {editingAccount && (
+              <TouchableOpacity style={styles.deleteButton} onPress={handleDelete}>
+                <Text style={styles.deleteButtonText}>DELETE</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity style={styles.cancelButton} onPress={onClose}>
+              <Text style={styles.cancelButtonText}>CANCEL</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.saveButton} onPress={handleSave}>
+              <Text style={styles.saveButtonText}>SAVE</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalContainer: {
+    backgroundColor: 'white',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 24,
+    maxHeight: '80%',
+  },
+  closeButton: {
+    position: 'absolute',
+    top: 16,
+    right: 16,
+    zIndex: 10,
+    padding: 8,
+  },
+  closeButtonText: {
+    fontSize: 24,
+    color: '#9CA3AF',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 20,
+    gap: 12,
+  },
+  iconText: {
+    fontSize: 32,
+  },
+  title: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#111827',
+  },
+  inputGroup: {
+    marginBottom: 16,
+  },
+  label: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#111827',
+    marginBottom: 8,
+  },
+  input: {
+    backgroundColor: '#F3F4F6',
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 16,
+    color: '#111827',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  inputWithSuffix: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  inputWithText: {
+    flex: 1,
+    padding: 12,
+    fontSize: 16,
+    color: '#111827',
+  },
+  suffixText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#6B7280',
+    paddingRight: 12,
+  },
+  dateInput: {
+    backgroundColor: '#F3F4F6',
+    borderRadius: 8,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  dateText: {
+    fontSize: 16,
+    color: '#111827',
+  },
+  datePlaceholder: {
+    fontSize: 16,
+    color: '#9CA3AF',
+  },
+  calendarIcon: {
+    fontSize: 20,
+  },
+  dropdown: {
+    backgroundColor: '#F3F4F6',
+    borderRadius: 8,
+    padding: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  dropdownText: {
+    fontSize: 16,
+    fontWeight: '500',
+    color: '#111827',
+  },
+  dropdownArrow: {
+    fontSize: 12,
+    color: '#6B7280',
+  },
+  dropdownList: {
+    backgroundColor: 'white',
+    borderRadius: 8,
+    marginTop: 4,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+    maxHeight: 200,
+  },
+  dropdownScroll: {
+    maxHeight: 200,
+  },
+  dropdownItem: {
+    padding: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
+  },
+  dropdownItemText: {
+    fontSize: 16,
+    color: '#111827',
+  },
+  buttonContainer: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 16,
+  },
+  deleteButton: {
+    flex: 1,
+    padding: 14,
+    borderRadius: 8,
+    backgroundColor: '#DC2626',
+    alignItems: 'center',
+  },
+  deleteButtonText: {
+    color: 'white',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+  cancelButton: {
+    flex: 1,
+    padding: 14,
+    borderRadius: 8,
+    backgroundColor: '#1F2937',
+    alignItems: 'center',
+  },
+  cancelButtonText: {
+    color: 'white',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+  saveButton: {
+    flex: 1,
+    padding: 14,
+    borderRadius: 8,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+  },
+  saveButtonText: {
+    color: 'white',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+});
+
+// App.tsx
+
+import React, { useState, useCallback } from 'react';
+import { StatusBar } from 'expo-status-bar';
+import { HomeScreen } from './src/screens/HomeScreen';
+import { AddNoteScreen } from './src/screens/AddNoteScreen';
+import { Account } from './src/types';
+
+export default function App() {
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<Account | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const handleAddPress = () => {
+    setEditingAccount(null);
+    setShowAddModal(true);
+  };
+
+  const handleEditPress = (account: Account) => {
+    setEditingAccount(account);
+    setShowAddModal(true);
+  };
+
+  const handleClose = () => {
+    setShowAddModal(false);
+    setEditingAccount(null);
+  };
+
+  const handleSave = () => {
+    setRefreshKey((prev) => prev + 1);
+  };
+
+  return (
+    <>
+      <StatusBar style="dark" />
+      <HomeScreen
+        key={refreshKey}
+        onAddPress={handleAddPress}
+        onEditPress={handleEditPress}
+      />
+      <AddNoteScreen
+        visible={showAddModal}
+        onClose={handleClose}
+        onSave={handleSave}
+        editingAccount={editingAccount}
+      />
+    </>
+  );
+}

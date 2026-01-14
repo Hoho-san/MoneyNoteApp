@@ -1,20 +1,58 @@
-import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+// App.tsx
 
-export default function App() {
+import React, { useState } from 'react';
+import { StatusBar } from 'expo-status-bar';
+import { HomeScreen } from './src/screens/HomeScreen';
+import { AddNoteScreen } from './src/screens/AddNoteScreen';
+import { Account } from './src/types';
+import { ThemeProvider } from './src/context/ThemeContext';
+
+function AppContent() {
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<Account | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const handleAddPress = () => {
+    setEditingAccount(null);
+    setShowAddModal(true);
+  };
+
+  const handleEditPress = (account: Account) => {
+    setEditingAccount(account);
+    setShowAddModal(true);
+  };
+
+  const handleClose = () => {
+    setShowAddModal(false);
+    setEditingAccount(null);
+  };
+
+  const handleSave = () => {
+    setRefreshKey((prev) => prev + 1);
+  };
+
   return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
+    <>
       <StatusBar style="auto" />
-    </View>
+      <HomeScreen
+        key={refreshKey}
+        onAddPress={handleAddPress}
+        onEditPress={handleEditPress}
+      />
+      <AddNoteScreen
+        visible={showAddModal}
+        onClose={handleClose}
+        onSave={handleSave}
+        editingAccount={editingAccount}
+      />
+    </>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
+export default function App() {
+  return (
+    <ThemeProvider>
+      <AppContent />
+    </ThemeProvider>
+  );
+}
